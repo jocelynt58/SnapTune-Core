@@ -1,0 +1,6 @@
+id=snaptune_core
+name=SnapTune Core
+version=v1.0.0
+versionCode=100
+author=Ariya Putra Pratama
+description=Safe, profile-based runtime optimizer for Qualcomm Snapdragon chipsets (Android 12-17+, Magisk/KernelSU/APatch). Auto-probes CPU (WALT/schedutil/uag), Adreno KGSL, ZRAM/VM, UFS/eMMC I/O, and TCP without disabling thermal safety or modifying persist props.

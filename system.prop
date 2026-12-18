@@ -1,0 +1,6 @@
+# SnapTune Core - Safe System Properties
+# Intentionally minimal to guarantee Android 12-17+ compatibility and clean uninstall.
+# - No persist.* properties are modified (reverts 100% cleanly on uninstall).
+# - debug.hwui.renderer is NOT forced (preserves native Vulkan/skiavk on modern Android).
+# - Legacy/no-op flags (debug.performance.tuning, purgeable_assets, etc.) are omitted.
+# - Thermal throttling properties are NEVER modified.
