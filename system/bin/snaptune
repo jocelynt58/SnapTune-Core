@@ -1,0 +1,134 @@
+#!/system/bin/sh
+# SnapTune Core - CLI Utility
+# Usage: su -c snaptune <status|apply|profile|restore|dry-run|diag|log|help>
+
+cmd="${1:-status}"
+
+resolve_moddir() {
+    if [ "${SNAPTUNE_TEST_MODE:-0}" = "1" ] && [ -n "${SNAPTUNE_MODDIR:-}" ] && [ -f "$SNAPTUNE_MODDIR/common/lib.sh" ]; then
+        printf '%s' "$SNAPTUNE_MODDIR"
+        return 0
+    fi
+    local base="/data/adb/modules/snaptune_core"
+    if [ -f "$base/common/lib.sh" ]; then
+        printf '%s' "$base"
+        return 0
+    fi
+    local sdir="."
+    case "$0" in
+        */*) sdir="${0%/*}" ;;
+    esac
+    if [ -f "$sdir/../../common/lib.sh" ]; then
+        printf '%s' "$sdir/../.."
+        return 0
+    fi
+    return 1
+}
+
+print_help() {
+    cat <<'EOF'
+SnapTune Core v1.0.0 CLI
+Usage: su -c snaptune <command>
+
+Commands:
+  status                          Show active profile, SoC, kernel, and current values
+  apply                           Re-apply enabled tuning modules from snaptune.conf
+  profile <powersave|balanced|performance>
+                                  Switch profile and apply immediately
+  restore                         Restore original backed-up stock sysfs/procfs values
+  dry-run                         Preview planned changes without writing anything
+  diag                            Print safe diagnostic report (no personal IDs)
+  log [lines]                     Show recent log lines (default: 40)
+  help                            Show this help message
+EOF
+}
+
+if [ "$cmd" = "help" ] || [ "$cmd" = "-h" ] || [ "$cmd" = "--help" ]; then
+    print_help
+    exit 0
+fi
+
+if [ "${SNAPTUNE_SKIP_UID_CHECK:-0}" != "1" ]; then
+    UID_VAL="$(id -u 2>/dev/null || printf '1000')"
+    if [ "$UID_VAL" != "0" ]; then
+        printf 'ERROR: Please run as root (e.g., su -c snaptune %s)\n' "$cmd" >&2
+        exit 1
+    fi
+fi
+
+MODDIR="$(resolve_moddir)" || {
+    printf 'ERROR: Could not locate snaptune_core module directory.\n' >&2
+    exit 1
+}
+
+. "$MODDIR/common/lib.sh"
+SNAPTUNE_LIB_LOADED=1
+. "$MODDIR/common/engine.sh"
+
+case "$cmd" in
+    status)
+        show_status
+        ;;
+    apply)
+        init_dirs || exit 1
+        apply_all
+        rc=$?
+        printf 'Apply complete: applied=%s unchanged=%s skipped=%s failed=%s\n' \
+            "$COUNT_APPLIED" "$COUNT_UNCHANGED" "$COUNT_SKIPPED" "$COUNT_FAILED"
+        exit $rc
+        ;;
+    profile)
+        target="${2:-}"
+        case "$target" in
+            powersave|balanced|performance)
+                set_and_apply_profile "$target"
+                rc=$?
+                if [ "$rc" -eq 0 ]; then
+                    printf 'Profile set to %s: applied=%s unchanged=%s skipped=%s failed=%s\n' \
+                        "$target" "$COUNT_APPLIED" "$COUNT_UNCHANGED" "$COUNT_SKIPPED" "$COUNT_FAILED"
+                fi
+                exit $rc
+                ;;
+            *)
+                printf 'ERROR: Invalid profile "%s". Choose: powersave | balanced | performance\n' "$target" >&2
+                exit 1
+                ;;
+        esac
+        ;;
+    restore)
+        init_dirs || exit 1
+        if ! acquire_lock; then
+            printf 'ERROR: Another SnapTune instance is running.\n' >&2
+            exit 2
+        fi
+        trap 'release_lock' EXIT INT TERM
+        restore_backups
+        release_lock
+        trap - EXIT INT TERM
+        printf 'Restore complete: restored=%s unchanged=%s skipped=%s failed=%s\n' \
+            "$COUNT_APPLIED" "$COUNT_UNCHANGED" "$COUNT_SKIPPED" "$COUNT_FAILED"
+        ;;
+    dry-run)
+        DRY_RUN=1
+        apply_all
+        printf 'Dry-run complete: would_apply=%s already_set=%s skipped=%s\n' \
+            "$COUNT_APPLIED" "$COUNT_UNCHANGED" "$COUNT_SKIPPED"
+        ;;
+    diag)
+        show_diag
+        ;;
+    log)
+        lines="${2:-40}"
+        is_uint "$lines" || lines=40
+        if [ -f "$SNAPTUNE_LOG" ]; then
+            tail -n "$lines" "$SNAPTUNE_LOG"
+        else
+            printf 'No log file at %s\n' "$SNAPTUNE_LOG"
+        fi
+        ;;
+    *)
+        printf 'ERROR: Unknown command "%s"\n\n' "$cmd" >&2
+        print_help >&2
+        exit 1
+        ;;
+esac
